@@ -19,7 +19,8 @@ client for browsing and editing the data.
 ## Where it's used
 
 - [mivport-client](https://github.com/Nukifla/mivport-client): a web client
-  for browsing and editing places, reviews and photos.
+  for browsing and editing places, reviews and photos. It runs at
+  [mivport.nukifla.com](https://mivport.nukifla.com).
 - [signalk-mivport](https://github.com/Nukifla/signalk-mivport): a
   [Signal K](https://signalk.org) server plugin that shows mivport places on
   Freeboard-SK and other chart plotters, and sends edits, reviews and photos
