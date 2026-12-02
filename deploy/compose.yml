@@ -1,0 +1,99 @@
+# Production stack for one small server (e.g. Hetzner CX22: 2 vCPU, 4 GB).
+#   cp .env.example .env   # set DOMAIN and POSTGRES_PASSWORD
+#   docker compose up -d --build
+# Caddy gets a TLS certificate for $DOMAIN automatically and serves photos
+# and exports straight from disk; only API calls reach the Go server.
+name: mivport
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mivport
+      POSTGRES_USER: mivport
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # Sized for 4 GB RAM shared with the API and Caddy.
+    command: >
+      postgres
+      -c shared_buffers=512MB
+      -c effective_cache_size=2GB
+      -c work_mem=16MB
+      -c maintenance_work_mem=256MB
+      -c random_page_cost=1.1
+      -c max_connections=50
+      -c statement_timeout=30s
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mivport -d mivport"]
+      interval: 5s
+      retries: 30
+
+  api:
+    build: ..
+    restart: unless-stopped
+    environment:
+      MIVPORT_DATABASE_URL: postgres://mivport:${POSTGRES_PASSWORD}@db:5432/mivport
+      MIVPORT_MEDIA_DIR: /media
+      MIVPORT_MEDIA_URL: https://${DOMAIN}/media
+      MIVPORT_EXPORT_DIR: ""          # Caddy serves /exports
+      MIVPORT_TRUST_PROXY: "true"
+    volumes:
+      - media:/media
+    depends_on:
+      db: { condition: service_healthy }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - media:/srv/media:ro
+      - exports:/srv/exports:ro
+      - ../client:/srv/client:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+
+  # Run by cron (see crontab.example), not kept running.
+  importer:
+    build: ../importer
+    profiles: ["tools"]
+    environment: &pg
+      PGHOST: db
+      PGUSER: mivport
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: mivport
+      # The 30s statement_timeout above is for the API; imports run longer.
+      PGOPTIONS: -c statement_timeout=0
+      REGIONS: ${REGIONS:-europe/denmark europe/norway europe/sweden}
+    volumes:
+      - osmdata:/data
+    depends_on:
+      db: { condition: service_healthy }
+
+  exporter:
+    build: ../importer
+    profiles: ["tools"]
+    entrypoint: ["/importer/export.sh"]
+    environment: *pg
+    volumes:
+      - exports:/exports
+    depends_on:
+      db: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  media:
+  exports:
+  osmdata:
+  caddy_data:
+  caddy_config:

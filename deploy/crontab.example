@@ -1,0 +1,10 @@
+# crontab -e on the server, with the repo at /opt/mivport
+# OSM import nightly, then fresh exports. It does nothing when the inputs have
+# not changed (the planet changes weekly, Geofabrik extracts daily).
+# One lock for both: an hourly export that finds it held (a long import, or a
+# planet export still running) skips that hour.
+30 3 * * *  cd /opt/mivport/deploy && flock /run/mivport.lock sh -c "docker compose run --rm importer && docker compose run --rm exporter"
+# Exports every hour, so offline downloads include recent edits
+15 * * * *  cd /opt/mivport/deploy && flock -n /run/mivport.lock docker compose run --rm exporter
+# Database backup
+0 2 * * *   /opt/mivport/deploy/backup.sh

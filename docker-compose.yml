@@ -1,0 +1,68 @@
+# Development stack. `just up` starts db + api; `just import` loads OSM.
+name: mivport
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mivport
+      POSTGRES_USER: mivport
+      POSTGRES_PASSWORD: mivport
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mivport -d mivport"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      MIVPORT_DATABASE_URL: postgres://mivport:mivport@db:5432/mivport
+      MIVPORT_MEDIA_DIR: /media
+      MIVPORT_EXPORT_DIR: /exports
+    volumes:
+      - media:/media
+      - ./data/exports:/exports:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  importer:
+    build: ./importer
+    profiles: ["tools"]
+    environment:
+      PGHOST: db
+      PGUSER: mivport
+      PGPASSWORD: mivport
+      PGDATABASE: mivport
+      REGIONS: ${REGIONS:-europe/denmark europe/norway europe/sweden}
+    volumes:
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  exporter:
+    build: ./importer
+    profiles: ["tools"]
+    entrypoint: ["/importer/export.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: mivport
+      PGPASSWORD: mivport
+      PGDATABASE: mivport
+    volumes:
+      - ./data/exports:/exports
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  media:

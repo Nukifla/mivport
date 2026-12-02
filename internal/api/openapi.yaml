@@ -1,0 +1,812 @@
+openapi: 3.1.0
+info:
+  title: mivport
+  version: 0.1.0
+  description: |
+    Open database of places sailors need: harbours, anchorages, fuel, toilets
+    and more. Our own data is merged at request time with OpenStreetMap.
+
+    Every field says where it came from (`source`, `sources`). OSM data is
+    © OpenStreetMap contributors, ODbL 1.0. Our data is ODbL 1.0.
+    Apps that show this data must show the `attribution` text.
+  license:
+    name: ODbL-1.0 (data)
+    url: https://opendatacommons.org/licenses/odbl/1-0/
+paths:
+  /v1/health:
+    get:
+      summary: Health check
+      responses:
+        "200": { description: OK }
+        "503": { description: Database unavailable }
+  /v1/kinds:
+    get:
+      summary: All kinds of place, in display order
+      responses:
+        "200":
+          description: Kinds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kinds:
+                    type: array
+                    items: { $ref: "#/components/schemas/Kind" }
+  /v1/attrs:
+    get:
+      summary: The attributes places can have (attrs), with types, ranges and kinds
+      description: Lets clients build edit forms. `kinds` empty = any kind.
+      responses:
+        "200":
+          description: Attributes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attrs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key: { type: string }
+                        type: { type: string, enum: [string, int, number, bool, enum, enum_list, wind_grade, currency, photo], description: "currency = an ISO 4217 code, upper case; photo = the id of one of the place's photos" }
+                        max_len: { type: integer }
+                        min: { type: number }
+                        max: { type: number }
+                        values: { type: array, items: { type: string } }
+                        kinds: { type: array, items: { type: string } }
+                        sectors: { type: array, items: { type: string } }
+  /v1/places:
+    get:
+      summary: Places inside a bounding box
+      description: |
+        Ordered by kind (marinas and harbours first), so a limited result
+        keeps the most important places. `truncated` is true when more
+        places matched than `limit`.
+      parameters:
+        - name: bbox
+          in: query
+          required: true
+          description: minlon,minlat,maxlon,maxlat (WGS84). minlon > maxlon crosses the antimeridian.
+          schema: { type: string, example: "10.1,56.1,10.3,56.2" }
+        - $ref: "#/components/parameters/kind"
+        - $ref: "#/components/parameters/limit"
+      responses:
+        "200":
+          description: Places
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureCollection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/places/near:
+    get:
+      summary: Places near a point, nearest first
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number } }
+        - { name: lon, in: query, required: true, schema: { type: number } }
+        - name: radius_m
+          in: query
+          schema: { type: number, default: 5000, maximum: 100000 }
+        - $ref: "#/components/parameters/kind"
+        - $ref: "#/components/parameters/limit"
+      responses:
+        "200":
+          description: Places, each with properties.distance_m
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeatureCollection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /v1/places/{id}:
+    get:
+      summary: One place
+      description: |
+        `id` is a uuid (our place) or `osm:n123`, `osm:w123`, `osm:r123`
+        (an OSM element). If one of our places links to that OSM element,
+        our place is returned. The detail view includes the OSM element's
+        full geometry in `properties.osm.geometry`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The place
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaceResponse" }
+        "410":
+          description: The place was deleted (body still holds its last state)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaceResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not found }
+  /v1/osm/status:
+    get:
+      summary: When OSM data was last imported and how fresh it is
+      responses:
+        "200":
+          description: Import status (fields are null before the first import)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported_at: { type: [string, "null"], format: date-time }
+                  data_timestamp: { type: [string, "null"], format: date-time }
+                  regions: { type: [string, "null"] }
+                  shore_radii_m:
+                    type: [object, "null"]
+                    description: How close each shore kind must be to a harbour or anchorage to be kept, in metres
+                    additionalProperties: { type: integer }
+                  feature_count: { type: integer }
+  /exports/manifest.json:
+    get:
+      summary: Offline exports and full dumps
+      description: |
+        Lists the export files with size and sha256. Per region (and "all"):
+        `<region>.gpkg` (GeoPackage, layer "places", all fields),
+        `<region>.geojsonl.gz` (one GeoJSON Feature per line), and
+        `<region>.pmtiles` (vector tiles z4-14 for drawing; id, kind, name,
+        source only). `grid/<x>_<y>.geojsonl.gz` is "all" cut into
+        `grid_deg`-degree cells (only cells with places), each listed with
+        its `bbox`: download the cells an area touches instead of a region.
+        `dump/*.jsonl.gz` hold all of our own data (ODbL).
+        `core_seq` is the last change included: continue with
+        `GET /v1/changes?since=<core_seq>`. Files are served at
+        `/exports/<path>`.
+      responses:
+        "200": { description: Manifest }
+  /v1/places/{id}/history:
+    get:
+      summary: Every revision of one of our places, newest first
+      parameters: [{ $ref: "#/components/parameters/placeUUID" }]
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revisions: { type: array, items: { $ref: "#/components/schemas/Revision" } }
+        "404": { description: Not found }
+  /v1/changes:
+    get:
+      summary: Sync feed of all revisions, oldest first
+      description: |
+        Store `next_since` and ask again later. While `more` is true there
+        are more revisions right away. Each revision carries the place's full
+        state after it. Start from the `core_seq` of an export to skip
+        downloading everything.
+
+        For search indexes each revision also has `search`, the place as it
+        now stands, in the same shape as the lines of
+        `<region>.search.jsonl.gz`: id, name, kind, lon, lat, source, plus
+        status and osm_id (the OSM place it hides; drop that one from the
+        index). Name and position come from the linked OSM element when the
+        place has none of its own. When the revision dropped or changed the
+        OSM link, `released` is the OSM place that shows on its own again;
+        add it back. OSM values are the current import's. Changes to OSM data
+        itself are not in this feed: when `osm.imported_at` in
+        /exports/manifest.json changes, download the search file again.
+      parameters:
+        - { name: since, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 1000, maximum: 10000 } }
+      responses:
+        "200":
+          description: Revisions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revisions:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Revision"
+                        - type: object
+                          properties:
+                            search: { $ref: "#/components/schemas/SearchRecord" }
+                            released: { $ref: "#/components/schemas/SearchRecord" }
+                  next_since: { type: integer }
+                  more: { type: boolean }
+  /v1/auth/register:
+    post:
+      summary: Create an account
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, pattern: "^[A-Za-z0-9_.-]{2,40}$" }
+                password: { type: string, minLength: 10, maxLength: 200 }
+                email: { type: string }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+        "409": { description: Username or email taken }
+        "429": { description: Too many attempts from this address }
+  /v1/auth/token:
+    post:
+      summary: Log in and get a bearer token (valid one year)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, client]
+              properties:
+                username: { type: string }
+                password: { type: string }
+                client: { type: string, description: "The app's name, e.g. opencpn-plugin" }
+      responses:
+        "200":
+          description: Token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "401": { description: Wrong username or password }
+    delete:
+      summary: Log out (revoke this token)
+      security: [{ bearer: [] }]
+      responses: { "204": { description: Revoked } }
+  /v1/auth/tokens:
+    get:
+      summary: List your tokens (one per app; the secrets are never shown again)
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Unexpired tokens, newest first. `current` marks the one this request used.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        client: { type: string }
+                        created_at: { type: string, format: date-time }
+                        last_used: { type: string, format: date-time, nullable: true }
+                        expires_at: { type: string, format: date-time, nullable: true, description: "null: never expires (API keys)" }
+                        current: { type: boolean }
+    post:
+      summary: Make a token for another app (an API key)
+      description: |
+        For apps that should not ask for the password: log in somewhere
+        (say the web client), make a token here and paste it into the app.
+        It never expires (revoke it to stop it) and is shown only in this
+        answer. Up to 100 tokens per user.
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client]
+              properties:
+                client: { type: string, description: "The app's name, shown in the token list" }
+      responses:
+        "201":
+          description: Token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  client: { type: string }
+                  token: { type: string }
+                  expires_at: { type: string, nullable: true, description: Always null }
+        "409": { description: Too many tokens }
+  /v1/auth/tokens/{id}:
+    delete:
+      summary: Revoke one of your tokens
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        "204": { description: Revoked }
+        "404": { description: Not one of your tokens }
+  /v1/auth/device:
+    post:
+      summary: Start a device login (for plotters and apps without a keyboard)
+      description: |
+        Show `user_code` to the user and ask them to open `verification_uri`
+        (on this server) on their phone. Then poll /v1/auth/device/token
+        every `interval` seconds with `device_code`.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [client], properties: { client: { type: string } } } } }
+      responses:
+        "200":
+          description: Codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_code: { type: string, description: Secret; keep on the device }
+                  user_code: { type: string, example: KQ7T-M2XD }
+                  verification_uri: { type: string, example: /device }
+                  expires_in: { type: integer }
+                  interval: { type: integer }
+  /v1/auth/device/token:
+    post:
+      summary: Poll for the token of a device login
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [device_code], properties: { device_code: { type: string } } } } }
+      responses:
+        "200": { description: "Token: same shape as POST /v1/auth/token" }
+        "428": { description: "authorization_pending: the user has not approved yet" }
+        "400": { description: "expired_token: start again" }
+  /v1/me:
+    get:
+      summary: The logged-in user
+      security: [{ bearer: [] }]
+      responses: { "200": { description: User, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } } }
+  /v1/edits:
+    post:
+      summary: Apply a batch of edits (online or queued offline)
+      description: |
+        Edits are applied in order, each on its own: one rejected edit does
+        not stop the rest. The batch becomes one changeset. Resending a
+        batch is safe: an `edit_id` seen before returns its first answer.
+
+        Per field: if nobody changed it since `base_rev` the edit applies;
+        otherwise the newest `made_at` wins and the field is listed in
+        `conflicts` (`won` tells which way it went).
+
+        Limits per hour: contributors 1000 edits / 50 deletes, trusted
+        10000 / 1000.
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [edits]
+              properties:
+                client: { type: string }
+                comment: { type: string }
+                edits: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Edit" } }
+      responses:
+        "200":
+          description: One result per edit, in order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changeset_id: { type: integer }
+                  results: { type: array, items: { $ref: "#/components/schemas/EditResult" } }
+  /v1/places/{id}/revert:
+    post:
+      summary: Make a place look as it did at an earlier revision (trusted and up)
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/placeUUID" }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { to_rev: { type: integer } } } } }
+      responses:
+        "200": { description: Result, content: { application/json: { schema: { $ref: "#/components/schemas/EditResult" } } } }
+        "403": { description: Not allowed }
+  /v1/changesets/{id}:
+    get:
+      summary: A changeset and its revisions
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: Changeset }, "404": { description: Not found } }
+  /v1/changesets/{id}/revert:
+    post:
+      summary: Undo a changeset (moderators)
+      description: |
+        Every field the changeset changed goes back to its earlier value,
+        unless someone changed that field later. Places it created are deleted.
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses: { "200": { description: Results per place }, "403": { description: Not allowed } }
+  /v1/users/{username}/changesets:
+    get:
+      summary: A user's changesets, newest first
+      parameters: [{ name: username, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Changesets } }
+  /v1/users/{username}:
+    get:
+      summary: A user's role, blocked state and the log of who changed them, newest first (moderators)
+      description: "Log entries: action (role, block, unblock), old_role, new_role, by (username, or \"(server)\" for the command line), reason, at."
+      security: [{ bearer: [] }]
+      parameters: [{ name: username, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: User }, "403": { description: Not allowed }, "404": { description: No such user } }
+  /v1/users/{username}/block:
+    post:
+      summary: Block or unblock a user (moderators; admins for moderators; not yourself). Logged with who did it
+      security: [{ bearer: [] }]
+      parameters: [{ name: username, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { blocked: { type: boolean }, reason: { type: string, maxLength: 1000 } } } } }
+      responses: { "200": { description: Done }, "403": { description: Not allowed } }
+  /v1/users/{username}/role:
+    post:
+      summary: Make a user trusted or a contributor again (moderators and admins). Logged with who did it
+      description: Moderator and admin can only be given or taken away on the server (`mivport set-role`), so this refuses users who are moderators or admins.
+      security: [{ bearer: [] }]
+      parameters: [{ name: username, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [role], properties: { role: { type: string, enum: [contributor, trusted] }, reason: { type: string, maxLength: 1000 } } } } }
+      responses: { "200": { description: Done }, "400": { description: Bad role }, "403": { description: Not allowed } }
+  /v1/conflicts:
+    get:
+      summary: Open edit conflicts (moderators)
+      security: [{ bearer: [] }]
+      responses: { "200": { description: Conflicts } }
+  /v1/conflicts/{id}/resolve:
+    post:
+      summary: Close a conflict, keeping the winner or switching to the value that lost (moderators)
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { use: { type: string, enum: [winner, loser] } } } } }
+      responses: { "200": { description: Resolved }, "404": { description: No open conflict with that id } }
+  /v1/link-candidates:
+    get:
+      summary: Possible duplicates found by the OSM import
+      description: |
+        One of our places with no OSM link next to an unlinked OSM element of
+        a matching kind (marina, harbour and guest berth all match each other),
+        within 300 m for harbours and anchorages, 50 m for shore amenities,
+        100 m otherwise. Typical case: a place added here that someone later
+        mapped in OSM. Open ones that no longer apply are left out.
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [open, linked, dismissed], default: open } }]
+      responses: { "200": { description: "candidates: id, status, distance_m, place {id, kind, name, lat, lon}, osm {id, kind, name, lat, lon}" } }
+  /v1/link-candidates/{id}/decision:
+    post:
+      summary: Link the pair (sets the place's osm field as a new revision, hiding the OSM element) or dismiss it so it is not proposed again (trusted users and up)
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [link], properties: { link: { type: boolean } } } } }
+      responses: { "200": { description: Decided }, "404": { description: No open candidate with that id }, "409": { description: The place or OSM element was linked or removed since } }
+  /v1/places/{id}/reviews:
+    get:
+      summary: Reviews of a place (uuid or osm:… id)
+      parameters: [{ $ref: "#/components/parameters/placeID" }]
+      responses: { "200": { description: Reviews } }
+  /v1/places/{id}/review:
+    put:
+      summary: Write or replace your review of a place
+      description: One review per user and place. On an OSM element nobody linked yet, this links it first.
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/placeID" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stars]
+              properties:
+                stars: { type: integer, minimum: 1, maximum: 5 }
+                body: { type: string, maxLength: 5000 }
+                visited_on: { type: string, format: date }
+      responses: { "200": { description: The review }, "404": { description: No such place }, "429": { description: Hourly limit } }
+  /v1/reviews/{id}:
+    delete:
+      summary: Remove your own review (moderators can remove any)
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { "204": { description: Removed }, "404": { description: Not found or not yours } }
+  /v1/places/{id}/photos:
+    get:
+      summary: Photos of a place, with URLs for view (≤1600 px) and thumb (≤320 px)
+      description: |
+        Photos are not under the database's ODbL: each has its own licence
+        (`license`, `license_url`). Show its `attribution`, e.g.
+        "© anna, CC BY-SA 4.0", with a link to `license_url` wherever the
+        photo is shown.
+      parameters: [{ $ref: "#/components/parameters/placeID" }]
+      responses: { "200": { description: Photos } }
+    post:
+      summary: Upload a photo as two JPEGs made by the client
+      description: |
+        The client does all image work: it turns the photo upright and sends
+        it as two JPEGs. `view` has a long edge of at most 1600 px (2 MB);
+        `thumb` is view scaled to a long edge of 320 px (200 KB), or view's
+        own size when smaller, give or take 2 px. No larger original is kept.
+        The server does not decode or resize images: it checks the JPEG
+        headers and strips all metadata (EXIF, XMP, comments). To keep the
+        time taken and position, read them from EXIF and send `taken_at`,
+        `lat` and `lon`. Every photo is licensed CC BY-SA 4.0: apps showing
+        it credit the uploader (see `attribution`).
+      security: [{ bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/placeID" }]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [view, thumb]
+              properties:
+                view: { type: string, format: binary }
+                thumb: { type: string, format: binary }
+                caption: { type: string, maxLength: 500 }
+                taken_at: { type: string, format: date-time }
+                lat: { type: number, minimum: -90, maximum: 90 }
+                lon: { type: number, minimum: -180, maximum: 180 }
+      responses: { "201": { description: The photo }, "409": { description: Same photo already on this place } }
+  /v1/photos/{id}:
+    delete:
+      summary: Delete your own photo for good, files included (admins can delete any)
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { "204": { description: Deleted }, "404": { description: Not found, or not yours } }
+  /v1/removal-requests:
+    post:
+      summary: Ask moderators to remove a review, photo or place
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type, target_id]
+              properties:
+                target_type: { type: string, enum: [review, photo, place] }
+                target_id: { type: string, description: "uuid; for a place also osm:n123 / osm:w123 / osm:r123 (it gets a linked place of ours, and deleting that hides the OSM element)" }
+                reason: { type: string, maxLength: 1000, description: "Required, except for moderators" }
+      responses: { "201": { description: "Request opened: id, status and target_id (for an OSM place, the uuid of its linked place)" }, "409": { description: You already asked } }
+    get:
+      summary: Removal requests (moderators)
+      security: [{ bearer: [] }]
+      parameters: [{ name: status, in: query, schema: { type: string, enum: [open, accepted, rejected], default: open } }]
+      responses: { "200": { description: Requests } }
+  /v1/removal-requests/{id}/decision:
+    post:
+      summary: Accept (removes the target) or reject a request (moderators). A place is deleted as a new revision, so it can be restored; a photo needs an admin
+      security: [{ bearer: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { accept: { type: boolean } } } } }
+      responses: { "200": { description: Decided } }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    placeID:
+      name: id
+      in: path
+      required: true
+      description: uuid or osm:n123 / osm:w123 / osm:r123
+      schema: { type: string }
+    placeUUID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    kind:
+      name: kind
+      in: query
+      description: Only these kinds (comma separated, or repeated)
+      schema: { type: string, example: "marina,anchorage" }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, default: 500, minimum: 1, maximum: 5000 }
+  responses:
+    BadRequest:
+      description: Invalid parameters
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  schemas:
+    LatLon:
+      type: object
+      required: [lat, lon]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [contributor, trusted, moderator, admin] }
+    Edit:
+      type: object
+      required: [edit_id, op, made_at]
+      properties:
+        edit_id: { type: string, format: uuid, description: Chosen by the client; makes resending safe }
+        op: { type: string, enum: [create, modify, delete, restore] }
+        place_id: { type: string, format: uuid, description: "Required except for create; on create the client may choose it" }
+        base_rev: { type: integer, description: The revision the user saw (modify/delete/restore) }
+        made_at: { type: string, format: date-time, description: When the user made the edit }
+        set:
+          type: object
+          description: Fields to change (create/modify). null removes a field.
+          properties:
+            kind: { type: string }
+            name: { type: [string, "null"], maxLength: 200 }
+            geom: { oneOf: [{ $ref: "#/components/schemas/LatLon" }, { type: "null" }] }
+            parent_id: { type: [string, "null"], format: uuid }
+            osm:
+              oneOf:
+                - type: object
+                  properties:
+                    type: { type: string, enum: [node, way, relation] }
+                    id: { type: integer }
+                - type: "null"
+            attrs:
+              type: object
+              description: |
+                Patch of kind-specific attributes; null removes a key. GET /v1/attrs
+                lists every key with its type and the kinds it fits. Keys
+                (see internal/edit/attrs.go): description (any kind); website,
+                phone, opening_hours, vhf, access, fee, payment (where there is a
+                fee, and fuel); harbours: max_length_m, electricity, water, wifi,
+                depth_min_m, depth_max_m; anchorages and moorings: depth_min_m,
+                depth_max_m, protection ({"N": "good", ... "NW": "none"});
+                anchorages also bottom, holding; fuel and harbours: diesel,
+                petrol, diesel_price, petrol_price (per litre), currency (any
+                ISO 4217 code, upper case, e.g. "NOK").
+    SearchRecord:
+      type: object
+      description: One place for a search index. Missing fields are unknown.
+      properties:
+        id: { type: string, description: "uuid, or osm:n123 / osm:w123 / osm:r123" }
+        name: { type: string }
+        kind: { type: string }
+        lon: { type: number }
+        lat: { type: number }
+        source: { type: string, enum: [core, osm] }
+        status: { type: string, enum: [active, deleted], description: Change feed only }
+        osm_id: { type: string, description: "Change feed only: the OSM place this one hides" }
+    EditResult:
+      type: object
+      properties:
+        edit_id: { type: string, format: uuid }
+        status: { type: string, enum: [applied, unchanged, rejected] }
+        place_id: { type: string, format: uuid }
+        rev: { type: integer }
+        error: { type: string }
+        conflicts:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string, example: attrs.vhf }
+              won: { type: boolean }
+    Revision:
+      type: object
+      properties:
+        place_id: { type: string, format: uuid }
+        rev: { type: integer }
+        seq: { type: integer }
+        kind: { type: string }
+        name: { type: string }
+        status: { type: string }
+        geom: { $ref: "#/components/schemas/LatLon" }
+        parent_id: { type: string, format: uuid }
+        attrs: { type: object }
+        osm: { type: object }
+        changed: { type: array, items: { type: string } }
+        made_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+        reverts_rev: { type: integer }
+        changeset: { type: object }
+    Kind:
+      type: object
+      properties:
+        name: { type: string, example: anchorage }
+        group: { type: string, enum: [harbour, anchoring, service, facility, shore, other] }
+        label: { type: string, example: Anchorage }
+    FeatureCollection:
+      type: object
+      properties:
+        type: { const: FeatureCollection }
+        features:
+          type: array
+          items: { $ref: "#/components/schemas/Feature" }
+        truncated: { type: boolean }
+        attribution: { type: string }
+        license: { type: string }
+    PlaceResponse:
+      type: object
+      properties:
+        feature: { $ref: "#/components/schemas/Feature" }
+        attribution: { type: string }
+        license: { type: string }
+    Feature:
+      type: object
+      properties:
+        type: { const: Feature }
+        id: { type: string }
+        geometry:
+          description: GeoJSON Point
+          type: object
+        properties:
+          type: object
+          properties:
+            id: { type: string, description: "uuid or osm:n123" }
+            kind: { type: string }
+            name: { type: string }
+            source:
+              type: string
+              enum: [core, osm]
+              description: core = one of our places; osm = an OSM element nobody has linked yet
+            sources:
+              type: object
+              description: Where each merged field came from
+              properties:
+                name: { type: string, enum: [core, osm] }
+                geometry: { type: string, enum: [core, osm] }
+            status: { type: string, enum: [active, deleted] }
+            parent_id: { type: string, format: uuid }
+            attrs: { type: object, description: Kind-specific fields (ours) }
+            attrs_set_at:
+              type: object
+              description: |
+                When attributes that go stale were last set (the editing
+                client's clock, never later than when we received it). Only
+                diesel_price and petrol_price, and only when present.
+              additionalProperties: { type: string, format: date-time }
+            rev: { type: integer }
+            updated_at: { type: string, format: date-time }
+            distance_m: { type: number, description: Only from /v1/places/near }
+            osm:
+              type: object
+              properties:
+                type: { type: string, enum: [node, way, relation] }
+                id: { type: integer }
+                link_status: { type: string, enum: [ok, missing] }
+                tags: { type: object, additionalProperties: { type: string }, description: "All the element's tags, as in OSM" }
+                attrs: { $ref: "#/components/schemas/OSMAttrs" }
+                geometry: { type: object, description: Full GeoJSON geometry (detail only) }
+    OSMAttrs:
+      type: object
+      description: |
+        The OSM element's tags read into our attribute keys, so clients need
+        not parse OSM tags. All of it is OSM data (© OpenStreetMap
+        contributors, ODbL). A key is missing when the tag is missing or its
+        value is not well formed. Keys that are also attrs (GET /v1/attrs)
+        mean the same, have the same type, and appear only on the kinds the
+        registry allows them on. Our own value wins, as for `name`: show
+        `attrs.X` when set, else `osm.attrs.X`.
+
+        Links are http(s) URLs checked against, or built from, the tag. They
+        are only links: the server never fetches them, and a photo behind one
+        has its own licence (see the linked page).
+      properties:
+        description: { type: string }
+        website: { type: string, format: uri, description: "website, else contact:website, else url" }
+        phone: { type: string, description: "phone, else contact:phone" }
+        opening_hours: { type: string, description: OSM opening_hours syntax }
+        vhf: { type: string }
+        access: { type: string, enum: [public, customers, members, private], description: "access; yes and permissive = public" }
+        fee: { type: boolean }
+        electricity: { type: boolean, description: "power_supply, else harbour:electricity" }
+        water: { type: boolean, description: "drinking_water, else harbour:water_tap" }
+        wifi: { type: boolean, description: "internet_access (wlan = true)" }
+        diesel: { type: boolean, description: "fuel:diesel" }
+        petrol: { type: boolean, description: "fuel:octane_95 / fuel:octane_98" }
+        descriptions:
+          type: object
+          description: "description:<lang> by language code, e.g. {\"en\": \"...\"}"
+          additionalProperties: { type: string }
+        seamark_information: { type: string, description: "seamark:information, a short chart note" }
+        email: { type: string, description: "email, else contact:email (a single address)" }
+        charge: { type: string, description: "What the fee is, free text, e.g. \"50 NOK\"" }
+        capacity: { type: integer, description: "e.g. berths at a marina" }
+        image: { type: string, format: uri, description: "The image tag; may be a web page rather than an image file" }
+        wikimedia_commons: { type: string, format: uri, description: Wikimedia Commons file or category page }
+        panoramax: { type: string, format: uri, description: Panoramax street-level photo }
+        mapillary: { type: string, format: uri, description: Mapillary street-level photo }
+        wikidata: { type: string, format: uri }
+        wikipedia: { type: string, format: uri }

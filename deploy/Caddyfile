@@ -1,0 +1,40 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Photos never change (a new upload gets a new id).
+	handle_path /media/* {
+		@listing path */
+		respond @listing 404
+		header Cache-Control "public, max-age=31536000, immutable"
+		header Access-Control-Allow-Origin *
+		root * /srv/media
+		file_server
+	}
+
+	# Offline exports; clients check manifest.json for changes.
+	handle_path /exports/* {
+		@listing path */
+		respond @listing 404
+		@hidden path /.*
+		respond @hidden 404
+		@manifest path /manifest.json
+		header @manifest Cache-Control "no-cache"
+		header Cache-Control "public, max-age=300"
+		header Access-Control-Allow-Origin *
+		root * /srv/exports
+		file_server
+	}
+
+	@api path /v1/* /device /openapi.yaml
+	handle @api {
+		reverse_proxy api:8080
+	}
+
+	# The web client (mivport-client), copied to ../client. It checks for
+	# changes itself (service worker), so always revalidate.
+	handle {
+		header Cache-Control "no-cache"
+		root * /srv/client
+		file_server
+	}
+}

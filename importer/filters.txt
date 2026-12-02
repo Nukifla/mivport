@@ -1,0 +1,12 @@
+# osmium tags-filter expressions: a coarse pre-filter so osm2pgsql only sees
+# candidates. mivport.lua decides what is actually kept. Keep in sync with mivport.lua.
+nwr/leisure=marina,slipway,sailing_club
+nwr/harbour=yes
+nwr/seamark:type
+nwr/waterway=fuel,boatyard,sanitary_dump_station
+nwr/office=harbour_master
+nwr/club=sailing
+nwr/craft=boatbuilder,sailmaker
+nwr/shop=ship_chandler,chandlery,boat,boat_repair,laundry,supermarket,convenience,bakery,hardware,doityourself
+nwr/amenity=harbourmaster,fuel,toilets,shower,drinking_water,water_point,sanitary_dump_station,waste_disposal,pharmacy,hospital,clinic,post_office,bank,atm,restaurant,cafe,pub,bar
+nwr/government=customs

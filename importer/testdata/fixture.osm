@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-made fixture for importer/test.sh. Positions near 56N 10E. -->
+<osm version="0.6" generator="mivport-fixture">
+  <!-- Objects must be sorted (nodes, ways, relations by id), like real OSM files.
+       n1  marina node (export: website in osm_attrs, bad image link dropped);
+           n2 toilets 100 m away kept, n3 toilets far from OSM
+           but 111 m from a core marina (test.sh): kept
+       n4  toilets with boat=yes: marine, kept anywhere
+       n5  OpenSeaMap small craft facility "toilets;showers" -> toilets
+       n6  seamark harbour category marina -> marina; n14 fishing harbour -> harbour
+       n7  seamark anchorage
+       n8  car fuel station dropped; n9 fuel with boat=yes kept
+       n10 restaurant 278 m from the edge of marina polygon w1 (500 m from its
+           centre): kept, so distance is measured to the area, not its centre
+       n11 supermarket pruned (only a deleted core marina near, only a
+           deleted core place linked); n12 name-only node dropped
+       n13 cafe 668 m from w1's edge, out of range (cafes need 500 m) but
+           linked to a core place (test.sh): kept
+       n17 supermarket 779 m from w1's edge: kept (supermarkets get 1 km)
+       n18 toilets 222 m from anchorage n7: kept; n19 hospital 3.3 km from n7: kept
+       n15 mooring buoy kept; n16 mooring pile dropped
+       r1  multipolygon harbour; w3 slipway drawn as an open line -->
+  <node id="1" version="1" lat="56.0000" lon="10.0000"><tag k="leisure" v="marina"/><tag k="name" v="Test Marina"/><tag k="website" v="https://marina.example/"/><tag k="image" v="javascript:alert(1)"/></node>
+  <node id="2" version="1" lat="56.0009" lon="10.0000"><tag k="amenity" v="toilets"/></node>
+  <node id="3" version="1" lat="57.0000" lon="11.0000"><tag k="amenity" v="toilets"/></node>
+  <node id="4" version="1" lat="57.5000" lon="11.5000"><tag k="amenity" v="toilets"/><tag k="boat" v="yes"/></node>
+  <node id="5" version="1" lat="56.1000" lon="10.1000"><tag k="seamark:type" v="small_craft_facility"/><tag k="seamark:small_craft_facility:category" v="toilets;showers"/></node>
+  <node id="6" version="1" lat="56.2000" lon="10.2000"><tag k="seamark:type" v="harbour"/><tag k="seamark:harbour:category" v="marina"/></node>
+  <node id="7" version="1" lat="56.3000" lon="10.3000"><tag k="seamark:type" v="anchorage"/><tag k="name" v="Test Bay"/></node>
+  <node id="8" version="1" lat="56.4000" lon="10.4000"><tag k="amenity" v="fuel"/></node>
+  <node id="9" version="1" lat="56.5000" lon="10.5000"><tag k="amenity" v="fuel"/><tag k="boat" v="yes"/></node>
+  <node id="10" version="1" lat="56.0045" lon="10.0200"><tag k="amenity" v="restaurant"/></node>
+  <node id="11" version="1" lat="58.0000" lon="12.0000"><tag k="shop" v="supermarket"/></node>
+  <node id="12" version="1" lat="56.0000" lon="10.0100"><tag k="name" v="Just a name"/></node>
+  <node id="13" version="1" lat="56.0080" lon="10.0200"><tag k="amenity" v="cafe"/></node>
+  <node id="14" version="1" lat="56.0000" lon="10.0005"><tag k="seamark:type" v="harbour"/><tag k="seamark:harbour:category" v="fishing"/></node>
+  <node id="15" version="1" lat="56.8000" lon="10.8000"><tag k="seamark:type" v="mooring"/><tag k="seamark:mooring:category" v="buoy"/></node>
+  <node id="16" version="1" lat="56.8100" lon="10.8000"><tag k="seamark:type" v="mooring"/><tag k="seamark:mooring:category" v="pile"/></node>
+  <node id="17" version="1" lat="56.0090" lon="10.0200"><tag k="shop" v="supermarket"/></node>
+  <node id="18" version="1" lat="56.3020" lon="10.3000"><tag k="amenity" v="toilets"/></node>
+  <node id="19" version="1" lat="56.3300" lon="10.3000"><tag k="amenity" v="hospital"/></node>
+  <node id="100" version="1" lat="55.998" lon="10.018"/>
+  <node id="101" version="1" lat="55.998" lon="10.022"/>
+  <node id="102" version="1" lat="56.002" lon="10.022"/>
+  <node id="103" version="1" lat="56.002" lon="10.018"/>
+  <node id="200" version="1" lat="56.600" lon="10.600"/>
+  <node id="201" version="1" lat="56.600" lon="10.610"/>
+  <node id="202" version="1" lat="56.610" lon="10.610"/>
+  <node id="203" version="1" lat="56.610" lon="10.600"/>
+  <node id="300" version="1" lat="56.700" lon="10.700"/>
+  <node id="301" version="1" lat="56.701" lon="10.700"/>
+  <way id="1" version="1"><nd ref="100"/><nd ref="101"/><nd ref="102"/><nd ref="103"/><nd ref="100"/><tag k="leisure" v="marina"/><tag k="name" v="Polygon Marina"/></way>
+  <way id="2" version="1"><nd ref="200"/><nd ref="201"/><nd ref="202"/><nd ref="203"/><nd ref="200"/></way>
+  <way id="3" version="1"><nd ref="300"/><nd ref="301"/><tag k="leisure" v="slipway"/></way>
+  <relation id="1" version="1"><member type="way" ref="2" role="outer"/><tag k="type" v="multipolygon"/><tag k="harbour" v="yes"/></relation>
+</osm>
